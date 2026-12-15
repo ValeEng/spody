@@ -38,16 +38,30 @@ def _wrap_pi(a: float) -> float:
 
 
 def kepler_solve_E(mean_anom_rad: float, ecc: float) -> float:
-    """Solve M = E - e*sin(E) for E (Newton iteration, Danby seed).
-    Matches spody_kepler_solve_E to machine precision for e in [0, 1)."""
+    """Solve M = E - e*sin(E) for E, e in [0, 1): Newton from the Danby
+    seed, safeguarded by bisection on the bracket that holds the root
+    (Press et al., Numerical Recipes, 3rd ed., 2007, sec. 9.4).
+    Mirrors spody_kepler_solve_E operation by operation; see the C
+    source for the bracket and the tolerance band."""
     M = _wrap_pi(mean_anom_rad)
+    lo = M if M >= 0.0 else M - ecc
+    hi = M + ecc if M >= 0.0 else M
+    tol = 1.0e-14
     E = M + ecc * math.sin(M)
-    for _ in range(30):
+    for _ in range(100):
         f  = E - ecc * math.sin(E) - M
         fp = 1.0 - ecc * math.cos(E)
+        if f < 0.0:
+            lo = E
+        else:
+            hi = E
         dE = f / fp
-        E -= dE
-        if abs(dE) < 1.0e-14:
+        E_new = E - dE
+        if not (E_new >= lo - tol and E_new <= hi + tol):
+            E_new = 0.5 * (lo + hi)
+            dE = E - E_new
+        E = E_new
+        if abs(dE) < tol:
             break
     return E
 
