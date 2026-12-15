@@ -424,12 +424,13 @@ def _altitude_band_rows(data: np.ndarray, dig: "EventsDigest",
 def info_rows_diff(data_a: np.ndarray, data_b: np.ndarray,
                     spec: "PlotSpec",
                     paths: list[Path],
-                    was_interp: bool
+                    note: str
                     ) -> list[tuple[str, str | None]]:
     """Diff-aware stats for the currently active diff plot. Receives
-    the *aligned* arrays (same shape, same `t` grid) so the row math
-    is straight numpy. Empty list for non-traj diffs (the only diff
-    plots today are on the trajectory kind)."""
+    the *aligned* arrays (same shape, same `t` grid) and the alignment
+    note of `align_or_interp`, so the row math is straight numpy.
+    Empty list for non-traj diffs (the only diff plots today are on
+    the trajectory kind)."""
     if "x" not in data_a.dtype.names or "x" not in data_b.dtype.names:
         return []
     r_a = np.stack((data_a["x"],  data_a["y"],  data_a["z"]),  axis=-1)
@@ -445,8 +446,7 @@ def info_rows_diff(data_a: np.ndarray, data_b: np.ndarray,
         ("A",  paths[0].name),
         ("B",  paths[1].name),
     ]
-    if was_interp:
-        rows.append(("Alignment", "B interpolated onto A's grid"))
+    rows.append(("Alignment", note))
     rows.append(("|Δr| max / mean / RMS [km]",
                  f"{fmt_num(dr_mag.max())} / "
                  f"{fmt_num(dr_mag.mean())} / "

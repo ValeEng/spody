@@ -23,7 +23,8 @@ little-endian uint32) followed by fixed-size records. The header
 encodes a version and a payload value whose meaning depends on the
 file kind:
 
-    SPDYOUT_  payload = state dimension (always 6 in v0)
+    SPDYOUT_  payload = state dimension (6); version 2 keeps the ET of
+              t = 0 in the two reserved words, as a double (NaN = none)
     SPDYACC_  payload = sizeof(ForceBreakdown) record in bytes (v4 432, v3 408, v2 384, v1 360)
     SPDYEVT_  payload = sizeof(EventRecord)   record in bytes  (80)
     SPDYUQM_  payload = record size in bytes (352), first reserved = N
@@ -56,7 +57,7 @@ from .headers import (
     SPODY_EVT_MAGIC,
     read_header,
 )
-from .traj import TRAJ_DTYPE, read_trajectory
+from .traj import TRAJ_DTYPE, read_trajectory, read_trajectory_epoch
 from .uq import (
     SPODY_UQC_MAGIC,
     SPODY_UQM_MAGIC,
@@ -74,6 +75,7 @@ __all__ = [
     "SPODY_ACC_MAGIC", "SPODY_BIN_MAGIC", "SPODY_EVT_MAGIC",
     "SPODY_FM_MAX_THIRD",
     "read_accelerations", "read_events", "read_header", "read_trajectory",
+    "read_trajectory_epoch",
     "SPODY_UQM_MAGIC", "SPODY_UQC_MAGIC", "UQ_MOMENTS_DTYPE", "UQ_CLOUDS_DTYPE",
     "read_uq_moments", "read_uq_clouds",
 ]

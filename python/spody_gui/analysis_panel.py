@@ -122,6 +122,7 @@ from spody_io import (
     EVENT_KIND_ALT_CROSSING,
     EVENT_KIND_IMPACT,
     EVENT_KIND_INITIAL_STATE,
+    read_trajectory_epoch,
 )
 from .analysis.plots_diff import align_or_interp
 from .analysis.plots_events import impacts_latlon_csv
@@ -263,7 +264,7 @@ class AnalysisPanel(QWidget):
         # `_plot_diff` so the Info tab can show plot-aware diff stats
         # (|Δr|, RIC, growth) without re-reading the files. Cleared
         # whenever the active plot leaves a diff spec.
-        self._last_diff: "tuple[list[Path], np.ndarray, np.ndarray, bool] | None" = None
+        self._last_diff: "tuple[list[Path], np.ndarray, np.ndarray, str] | None" = None
         # File-level Info rows, memoized per loaded file. They are a
         # pure function of (path, kind, data) + the run snapshot, so a
         # plot-tree click never invalidates them -- and on a large
@@ -783,9 +784,9 @@ class AnalysisPanel(QWidget):
         if (self._active_spec is not None
                 and self._active_spec.mode == "diff"
                 and self._last_diff is not None):
-            paths, data_a, data_b, was_interp = self._last_diff
+            paths, data_a, data_b, note = self._last_diff
             rows += info_rows_diff(
-                data_a, data_b, self._active_spec, paths, was_interp)
+                data_a, data_b, self._active_spec, paths, note)
         self._populate_info_table(rows)
 
     def _populate_info_table(self,
@@ -1220,24 +1221,15 @@ class AnalysisPanel(QWidget):
             if err is not None:
                 QMessageBox.information(self, "Diff tile", err)
                 return
-            reader = READERS[self._kind]
-            try:
-                data_a = reader(paths[0])
-                data_b = reader(paths[1])
-            except (OSError, ValueError) as exc:
-                QMessageBox.critical(self, "Diff read failed", str(exc))
-                return
             # Align once; every subplot then operates on identical
-            # (possibly interpolated) arrays.
-            try:
-                data_a, data_b, was_interp, _note = align_or_interp(
-                    data_a, data_b)
-            except ValueError as exc:
-                QMessageBox.warning(self, "Tile incompatible", str(exc))
+            # (interpolated) arrays.
+            pair = self._read_diff_pair(paths, "Tile incompatible")
+            if pair is None:
                 return
+            data_a, data_b, _note, checked = pair
             subtitle = f"A = {paths[0].name}    B = {paths[1].name}"
-            if was_interp:
-                subtitle += "    (B interpolated)"
+            if not checked:
+                subtitle += "    (start epochs not checked)"
         else:   # mode == "single"
             if self._data is None:
                 QMessageBox.information(
@@ -2117,23 +2109,11 @@ class AnalysisPanel(QWidget):
             QMessageBox.information(self, "Diff needs exactly 2 files", err)
             return
 
-        reader = READERS[self._kind]
-        try:
-            data_a = reader(paths[0])
-            data_b = reader(paths[1])
-        except (OSError, ValueError) as exc:
-            QMessageBox.critical(self, "Diff read failed", str(exc))
+        # Align upfront so the plot fn just subtracts.
+        pair = self._read_diff_pair(paths, "Diff incompatible")
+        if pair is None:
             return
-
-        # Align upfront so the plot fn just subtracts; same path
-        # whether the grids match or B had to be interpolated.
-        try:
-            data_a, data_b, was_interp, note = align_or_interp(data_a, data_b)
-        except ValueError as exc:
-            # Disjoint windows or fewer than 2 overlapping samples --
-            # expected failure mode, surface as info not crash.
-            QMessageBox.warning(self, "Diff incompatible", str(exc))
-            return
+        data_a, data_b, note, checked = pair
 
         try:
             self._stack.setCurrentIndex(0)        # diff plots are 2D only
@@ -2141,8 +2121,8 @@ class AnalysisPanel(QWidget):
             ax = self._figure.add_subplot(111)
             spec.fn(ax, data_a, data_b)
             subtitle = f"A = {paths[0].name}    B = {paths[1].name}"
-            if was_interp:
-                subtitle += "    (B interpolated)"
+            if not checked:
+                subtitle += "    (start epochs not checked)"
             ax.set_title(f"{ax.get_title()}\n{subtitle}", fontsize="small")
             self._figure.tight_layout()
             self._canvas.draw_idle()
@@ -2150,16 +2130,38 @@ class AnalysisPanel(QWidget):
             QMessageBox.critical(self, "Diff failed", repr(exc))
             return
 
-        info = f"Diff: {spec.label}\nA = {paths[0]}\nB = {paths[1]}"
-        if was_interp:
-            info += f"\n{note}"
+        info = f"Diff: {spec.label}\nA = {paths[0]}\nB = {paths[1]}\n{note}"
         self._info_label.setText(info)
         self._info_label.setStyleSheet("")
         # Cache the aligned pair so `_refresh_info_tab` can compute
         # |Δr| / |Δv| / RIC stats without re-reading the files. The
         # caller (`_on_plot_tree_clicked`) refreshes the Info tab
         # after dispatch, so we only set the payload here.
-        self._last_diff = (paths, data_a, data_b, was_interp)
+        self._last_diff = (paths, data_a, data_b, note)
+
+    def _read_diff_pair(self, paths: "list[Path]", title: str
+                        ) -> "tuple[np.ndarray, np.ndarray, str, bool] | None":
+        """Read the two diff files with their start epochs and align B
+        onto A (`align_or_interp`, which refuses two different starts).
+        On failure shows a message box (`title` for an alignment
+        refusal) and returns None."""
+        reader = READERS[self._kind]
+        try:
+            data_a = reader(paths[0])
+            data_b = reader(paths[1])
+            # Only trajectories carry a start epoch.
+            et0 = ([read_trajectory_epoch(p) for p in paths]
+                   if self._kind == "traj" else [None, None])
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "Diff read failed", str(exc))
+            return None
+        try:
+            return align_or_interp(data_a, data_b, et0[0], et0[1])
+        except ValueError as exc:
+            # Different start epochs, disjoint windows or fewer than 2
+            # overlapping samples: expected, surfaced as a warning.
+            QMessageBox.warning(self, title, str(exc))
+            return None
 
     def _show_options_bar(self, spec) -> None:
         """Show the active view's own options bar (built on first use),

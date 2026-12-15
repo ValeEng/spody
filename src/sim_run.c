@@ -69,10 +69,6 @@
  * Trajectory writer (CSV + binary)
  * -------------------------------------------------------------------------- */
 
-#define SPODY_BIN_MAGIC   "SPDYOUT_"   /* 8 bytes, no NUL */
-#define SPODY_BIN_VERSION 1u
-#define SPODY_BIN_STATE_DIM 6u
-
 /* Close one run output. The writes above go through a 1 MiB stdio
  * buffer, so a full disk can surface only here: as the stream error
  * flag or as the final flush inside fclose. The first failure becomes
@@ -93,18 +89,6 @@ static int write_csv_header(FILE *fp) {
     return fprintf(fp,
         "# t [s], x [km], y [km], z [km], vx [km/s], vy [km/s], vz [km/s]\n") < 0
         ? -1 : 0;
-}
-
-static int write_bin_header(FILE *fp) {
-    if (fwrite(SPODY_BIN_MAGIC, 1, 8, fp) != 8) return -1;
-    uint32_t hdr[4] = {
-        SPODY_BIN_VERSION,
-        SPODY_BIN_STATE_DIM,
-        0u,
-        0u
-    };
-    if (fwrite(hdr, sizeof(uint32_t), 4, fp) != 4) return -1;
-    return 0;
 }
 
 /* Discontinuity stops (integrator.discontinuity_stops). t_disc is the
@@ -602,7 +586,10 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
             rc = SPODY_ERR_IO; goto cleanup;
         }
         setvbuf(bin, NULL, _IOFBF, 1u << 20);
-        if (write_bin_header(bin) < 0) {
+        /* t = 0 is et_start_s; a scenario without it (two-body, CR3BP)
+         * has no absolute epoch: NaN. */
+        double et0 = cfg->has_et_start_s ? cfg->et_start_s : NAN;
+        if (spody_write_trajectory_header(bin, et0) < 0) {
             spody_error_set(err, SPODY_ERR_IO, "binary header write failed: '%s'",
                     cfg->bin_file);
             rc = SPODY_ERR_IO; goto cleanup;

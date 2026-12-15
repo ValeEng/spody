@@ -18,7 +18,8 @@ Every spody binary starts with the same 24-byte preamble:
     bytes  0..7  : 8-byte ASCII magic (no NUL terminator)
     bytes  8..11 : uint32 little-endian version number
     bytes 12..15 : uint32 little-endian payload (file-kind dependent)
-    bytes 16..23 : reserved (two more uint32s, currently zero)
+    bytes 16..23 : reserved (two more uint32s); SPDYOUT_ version 2 keeps
+                   a double there, the ET of t = 0 (see traj.py)
 """
 from __future__ import annotations
 

@@ -16,8 +16,8 @@
 
 Diffs subtract trajectory B from trajectory A sample-by-sample. The
 dispatcher (`AnalysisPanel._plot_diff`) aligns the two grids upfront
-via `align_or_interp` -- if they match, both pass through unchanged;
-if not, B is interpolated onto A's grid (cubic Hermite for position
+via `align_or_interp`: it refuses two files whose start epochs
+differ, then interpolates B onto A's grid (cubic Hermite for position
 using v as derivative, linear for velocity) restricted to the
 overlapping time window. The plot functions below trust the
 alignment and just compute the deltas. New diff views append to
@@ -70,47 +70,52 @@ def _hermite_interp_pos(t_q: np.ndarray, t: np.ndarray,
     return out
 
 
-def align_or_interp(a: np.ndarray, b: np.ndarray
-                      ) -> tuple[np.ndarray, np.ndarray, bool, str]:
-    """Return (a_aligned, b_aligned, was_interpolated, note).
+def align_or_interp(a: np.ndarray, b: np.ndarray,
+                    et0_a: float | None = None,
+                    et0_b: float | None = None
+                    ) -> tuple[np.ndarray, np.ndarray, str, bool]:
+    """Return (a_aligned, b_aligned, note, epochs_checked).
 
-    Fast path: A and B share the same time grid sample-by-sample
-    (within 1 ms) -> both passed through unchanged.
+    Both files count time from their own start; `et0_a` / `et0_b` are
+    the ET of those starts (`spody_io.read_trajectory_epoch`, None when
+    a file carries none). Two known starts must be the same double,
+    or the samples would be paired at the wrong instants: ValueError,
+    saying how far apart they are. When either is unknown the diff
+    runs from t = 0, `epochs_checked` is False and the note says so.
 
-    Slow path: B is interpolated onto A's grid restricted to the
-    overlapping time window [max(t_A[0], t_B[0]),
-    min(t_A[-1], t_B[-1])]. Position uses cubic Hermite with B's v
-    as the derivative; velocity uses linear interp on each
-    component. The returned `note` is short, human-readable, and
-    rendered into the plot title so the user sees the diff is
-    interpolated, not direct.
+    B is always interpolated onto A's grid, restricted to the
+    overlapping time window [max(t_A[0], t_B[0]), min(t_A[-1],
+    t_B[-1])]: position by cubic Hermite with B's v as the
+    derivative, velocity by linear interpolation of each component.
+    Where the grids coincide the Hermite basis returns B's own node
+    bit for bit. Subtracting samples directly whenever the two time
+    columns agreed within a tolerance would treat B at t + dt as
+    simultaneous with A at t, adding |v| dt to the position difference
+    (7.5 m per millisecond at 7.5 km/s). The returned `note` is short
+    and human-readable; the panel shows it.
 
     Raises ValueError if there's no time overlap at all (the two
     runs cover disjoint windows).
 
-    Note: an earlier version of this function fast-pathed on length +
-    endpoint match alone. That misfires badly for two adaptive (`mode
-    = "step"`) runs that happen to land on the same accepted-step
-    count: their endpoints coincide (both stop at the requested
-    duration_s) but the middle samples can drift apart by *seconds*,
-    turning what should be a m-level diff into a km-level garbage
-    plot. The current check requires every t-pair to match within
-    1 ms, which costs one O(N) numpy pass but stays honest.
-
     A reference with no velocities (every vx, vy, vz exactly 0, as
-    `spody convert sp3` writes it: SP3 carries positions only) takes
-    neither path above: Hermite would use v = 0 as the slope, and the
-    velocity diff would be A's velocity itself. It goes through
-    `_lagrange_position_only` instead, on the same grid as well."""
+    `spody convert sp3` writes it: SP3 carries positions only) cannot
+    use Hermite (v = 0 as the slope, and the velocity diff would be
+    A's velocity itself). It goes through `_lagrange_position_only`."""
+    if et0_a is not None and et0_b is not None and et0_a != et0_b:
+        raise ValueError(
+            f"A starts at ET {et0_a!r} s, B at ET {et0_b!r} s: "
+            f"{et0_b - et0_a:+.9g} s apart. The diff pairs samples by "
+            f"time since each file's start, so both must start at the "
+            f"same instant.")
+    unchecked = ""
+    if et0_a is None or et0_b is None:
+        missing = " and ".join(n for n, e in (("A", et0_a), ("B", et0_b))
+                               if e is None)
+        unchecked = (f"start epochs not checked ({missing}: no epoch "
+                     f"in the file), compared from t = 0; ")
     if not (np.any(b["vx"]) or np.any(b["vy"]) or np.any(b["vz"])):
-        return _lagrange_position_only(a, b)
-    same_len = len(a) == len(b)
-    same_grid = (
-        same_len
-        and np.allclose(a["t"], b["t"], atol=1e-3, rtol=0.0)
-    )
-    if same_grid:
-        return a, b, False, ""
+        a_clip, b_aligned, note = _lagrange_position_only(a, b)
+        return a_clip, b_aligned, unchecked + note, not unchecked
 
     t_lo = max(a["t"][0],  b["t"][0])
     t_hi = min(a["t"][-1], b["t"][-1])
@@ -148,7 +153,7 @@ def align_or_interp(a: np.ndarray, b: np.ndarray
     note = (f"B interpolated onto A's grid "
             f"({len(b)} -> {len(a_clip)} samples, "
             f"cubic Hermite on r, linear on v)")
-    return a_clip, b_aligned, True, note
+    return a_clip, b_aligned, unchecked + note, not unchecked
 
 
 # Nodes per Lagrange window, inside the 8-12 centred nodes the
@@ -159,7 +164,7 @@ _LAGRANGE_NODES = 10
 
 
 def _lagrange_position_only(a: np.ndarray, b: np.ndarray
-                            ) -> tuple[np.ndarray, np.ndarray, bool, str]:
+                            ) -> tuple[np.ndarray, np.ndarray, str]:
     """`align_or_interp` for a position-only B: a centred
     `_LAGRANGE_NODES`-node Lagrange polynomial through B's positions
     at each of A's epochs inside B's span, its derivative as B's
@@ -193,7 +198,7 @@ def _lagrange_position_only(a: np.ndarray, b: np.ndarray
     b_aligned["vz"] = v_i[:, 2]
     note = (f"B has positions only: {n}-node Lagrange onto A's grid "
             f"({len(t_b)} -> {len(a_clip)} samples, v = derivative)")
-    return a_clip, b_aligned, True, note
+    return a_clip, b_aligned, note
 
 
 def _plot_diff_r(ax: Axes, a: np.ndarray, b: np.ndarray) -> None:

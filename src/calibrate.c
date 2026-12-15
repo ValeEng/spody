@@ -37,13 +37,14 @@
 #include "sim_run.h"
 #include "calibrate.h"
 
-/* Load a SPDYOUT_ v1 (state_dim 6) binary into parallel arrays:
- * t[n] (seconds, 0-anchored) and y[n][6] (km / km/s, ICRF). Caller
- * frees both on success; nothing is left allocated on failure.
+/* Load a SPDYOUT_ (state_dim 6) binary into parallel arrays:
+ * t[n] (seconds, 0-anchored) and y[n][6] (km / km/s, ICRF), and the
+ * epoch of t = 0 into *et0_out (NaN when the file carries none). Caller
+ * frees both arrays on success; nothing is left allocated on failure.
  * `what` names the file's role in error messages. */
 static int read_spdyout(const char *path, const char *what,
                         double **t_out, double (**y_out)[6],
-                        size_t *n_out, SpodyError *err) {
+                        size_t *n_out, double *et0_out, SpodyError *err) {
     *t_out = NULL; *y_out = NULL; *n_out = 0;
 
     FILE *fp = fopen(path, "rb");
@@ -52,14 +53,10 @@ static int read_spdyout(const char *path, const char *what,
                 "cannot open %s '%s'", what, path);
         return SPODY_ERR_IO;
     }
-    char     magic[8];
-    uint32_t hdr[4];
-    if (fread(magic, 1, 8, fp) != 8 || memcmp(magic, "SPDYOUT_", 8) != 0 ||
-        fread(hdr, sizeof(uint32_t), 4, fp) != 4 ||
-        hdr[0] != 1u || hdr[1] != 6u) {
+    if (spody_read_trajectory_header(fp, et0_out) != 0) {
         fclose(fp);
         spody_error_set(err, SPODY_ERR_BAD_VALUE,
-                "%s '%s' is not a SPDYOUT_ v1 state_dim=6 binary",
+                "%s '%s' is not a SPDYOUT_ v1/v2 state_dim=6 binary",
                 what, path);
         return SPODY_ERR_BAD_VALUE;
     }
@@ -192,8 +189,20 @@ int spody_calibrate_run(const char *toml_path,
     }
 
     size_t rn = 0;
-    if (read_spdyout(reference_bin, "reference", &rt, &ry, &rn,
+    double ref_et0 = NAN;
+    if (read_spdyout(reference_bin, "reference", &rt, &ry, &rn, &ref_et0,
                      &err) != SPODY_OK) goto fail;
+    /* The fit pairs the reference's t with the scenario's t: both must
+     * start at the same instant. A reference without an epoch (format
+     * version 1) is trusted, as before. */
+    if (!isnan(ref_et0) && ref_et0 != cfg.et_start_s) {
+        spody_error_set(&err, SPODY_ERR_BAD_VALUE,
+                "reference '%s' starts at ET %.17g, the scenario at "
+                "simulation.et_start_s = %.17g (%.9g s apart): set "
+                "et_start_s to the reference's epoch", reference_bin,
+                ref_et0, cfg.et_start_s, cfg.et_start_s - ref_et0);
+        goto fail;
+    }
     if (rn < SPODY_CAL_MIN_WINDOW_SAMPLES + 1) {
         spody_error_set(&err, SPODY_ERR_BAD_VALUE,
                 "reference '%s' has %zu records; at least %d are needed "
@@ -321,10 +330,11 @@ int spody_calibrate_run(const char *toml_path,
         double  *mt_off = NULL, *mt_on = NULL;
         double (*my_off)[6] = NULL, (*my_on)[6] = NULL;
         size_t   mn_off = 0, mn_on = 0;
+        double   arc_et0 = NAN;   /* et0_w by construction, unused */
         if (read_spdyout(off_path, "arc", &mt_off, &my_off, &mn_off,
-                         &err) != SPODY_OK) goto fail;
+                         &arc_et0, &err) != SPODY_OK) goto fail;
         if (read_spdyout(on_path, "arc", &mt_on, &my_on, &mn_on,
-                         &err) != SPODY_OK) {
+                         &arc_et0, &err) != SPODY_OK) {
             free(mt_off); free(my_off);
             goto fail;
         }
