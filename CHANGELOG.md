@@ -4,6 +4,48 @@ All notable changes to SpOdy are listed here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 match the git tags published on `github.com/ValeEng/spody/releases`.
 
+## Unreleased
+
+### Fixed
+
+- **Kepler's equation converges for every eccentricity below 1**
+  (spody-core `spody_kepler_solve_E`, its twin `spopy.kepler_solve_E`;
+  used by the Keplerian `[initial_state]` with `anomaly_type = "mean"`
+  and by the form's Keplerian &harr; Cartesian swap). Plain Newton from
+  the Danby seed could fail near e &rarr; 1 and small mean anomaly,
+  where the slope 1 &minus; e cos E vanishes: at e = 0.999 and
+  M = 0.0058 rad it diverged to E &asymp; 4&times;10<sup>14</sup>, and
+  at M = 0.0058 + 2&times;10<sup>&minus;17</sup> rad it stopped after
+  its 30 iterations with a residual of 5&times;10<sup>&minus;11</sup>,
+  a 4.8 cm error in the initial position of an a = 200 000 km orbit.
+  The solver now keeps the bracket that always holds the root
+  ([M, M + e], or [M &minus; e, M] for M &lt; 0) and bisects when a
+  Newton step would leave it (Danby 1988; Press et al. 2007). Checked
+  on 48 228 (e, M) pairs up to e = 1 &minus; 10<sup>&minus;6</sup>:
+  worst residual 4.4&times;10<sup>&minus;16</sup>, the 129 pairs plain
+  Newton failed on all converge. Where plain Newton converged the root
+  is the same within rounding: bit-identical up to e = 0.1; above, at
+  most 7.2 % of the pairs differ, by at most
+  4.4&times;10<sup>&minus;16</sup> rad up to e = 0.99,
+  8.3&times;10<sup>&minus;16</sup> rad at e = 0.999 and
+  9.5&times;10<sup>&minus;15</sup> rad at e = 1 &minus;
+  10<sup>&minus;6</sup>, where the slope 1 &minus; e cos E is
+  smallest. The C solver and the Python twin are bit-identical on
+  all 48 228 pairs. The bundled examples use Cartesian states and are
+  byte-identical.
+- **Non-finite numbers are refused in every scenario value.** TOML 1.0
+  floats include `nan`, `inf` and `-inf`, and a NaN passes any range
+  check written as "below the minimum or above the maximum": an
+  `initial_state.position_km = [nan, ...]`, `duration_s = inf`,
+  `et_start_s = nan` or `events.eclipse_threshold = nan` passed
+  `spody validate`. Every float of the scenario and of the Monte Carlo
+  file must now be finite (`'<section>.<key>' must be a finite
+  number`), and `spody convert gp` refuses a non-finite element
+  instead of printing a NaN state. Valid inputs are unaffected: the
+  bundled examples are byte-identical (the multi-threaded
+  `debris_impact_demo` writes the same 32 event records, in an order
+  that already varied between runs).
+
 ## v0.5.0-beta &mdash; 2026-11-10
 
 ### Added

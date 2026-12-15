@@ -601,7 +601,8 @@ purpose.
 a transposition waiting to happen, and two of them &mdash; argument of
 perigee and mean anomaly &mdash; carry the same units and the same
 order of magnitude. Swapping those two raises no error anywhere: it
-produces a healthy-looking orbit that is not the one asked for.
+produces a healthy-looking orbit that is not the one asked for. An
+element that is not a finite number (`nan`, `inf`) is refused.
 
 **Example.**
 

@@ -17,6 +17,9 @@ The conventions used in the tables below:
   An em dash (&mdash;) marks keys that are required.
 - **Range** documents the allowed values; an unbounded numeric
   field is shown as `> 0` or similar.
+- Every float must be a **finite** number. TOML allows `nan`, `inf`
+  and `-inf`; SpOdy refuses them in every key, "any" range included,
+  with `'<section>.<key>' must be a finite number`.
 
 Both files are UTF-8 text (TOML 1.0). A UTF-8 byte-order mark at the
 start of the file, which some Windows tools write (PowerShell 5.1's
@@ -237,7 +240,7 @@ node.
 | `raan_deg`           | float  | any            | Right ascension of the ascending node, degrees. |
 | `arg_periapsis_deg`  | float  | any            | Argument of periapsis, degrees. |
 | `anomaly_deg`        | float  | any            | Anomaly value at `t = 0`, degrees. |
-| `anomaly_type`       | string | `"true"`, `"mean"` | What `anomaly_deg` represents. Mean is converted to true via Kepler's equation before the state synthesis. |
+| `anomaly_type`       | string | `"true"`, `"mean"` | What `anomaly_deg` represents. Mean is converted to true via Kepler's equation before the state synthesis, solved by Newton's method safeguarded by bisection, which converges for every eccentricity in `[0, 1)` (Danby 1988; Press et al. 2007). |
 
 **CR3BP caveat.** Keplerian elements describe an instantaneously
 osculating Kepler orbit around the chosen primary. The CR3BP system

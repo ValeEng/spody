@@ -805,6 +805,13 @@ GUI — because each step is testable on its own:
    `parse_*` and call it from the parse entry point next to its
    siblings). Copy the idiom of the neighbouring keys — the file is
    deliberately repetitive so that patterns can be copied.
+   **Numbers: read floats only through the shared readers**
+   (`req_double`, `req_vec3`, and `uq_opt_number` /
+   `uq_read_matrix6` in the Monte Carlo file). They refuse `nan` and
+   `inf`, which TOML accepts as floats. If a key really has to be read
+   with a bare `toml_double_in` (an optional key with a presence flag,
+   like `et_start_s`), pass the value through `check_finite` yourself
+   (§7).
 3. **Validate**: range/consistency checks go in
    `spody_validate_input`, *not* in the parser. Error messages name
    the TOML key verbatim and, when the value comes from a known set,
@@ -2530,6 +2537,27 @@ Each entry: the rule, and the symptom you'll see if you break it.
   case counts at the nominal epochs while its record times equal the
   nominal's (`stats_add_case`); its impact record, off the grid, ends
   it. *Symptom: n(t) drops with no impact in the events file.*
+- **Every float from the scenario is finite before any check sees
+  it.** TOML 1.0 floats include `nan`, `inf` and `-inf`, and every
+  comparison with a NaN is false, so a range check written as
+  `if (x < lo || x > hi) error` lets a NaN through. The shared readers
+  (`req_double`, `req_vec3`, `uq_opt_number`, `uq_read_matrix6`) call
+  `check_finite`; a key read with a bare `toml_double_in` must call it
+  too. Where a range check has to stand on its own, write it as "not
+  inside": `if (!(x >= lo && x <= hi)) error` (as
+  `eclipse_threshold` does). Batch and Monte Carlo cases are checked
+  again after they are applied (`batch case '<id>': ... is not
+  finite`). *Symptom: `spody validate` says OK and the run writes NaN
+  states or stops at once.*
+- **Kepler's equation is solved with a safeguard.**
+  `spody_kepler_solve_E` keeps the root bracket and bisects when a
+  Newton step would leave it; plain Newton diverged near e &rarr; 1
+  and small M. Its twin `spopy.kepler_solve_E` repeats it operation
+  by operation, so the two are bit-identical: change both in the same
+  sitting (§5.10) and re-check them on a dense (e, M) grid up to
+  e = 1 &minus; 10<sup>&minus;6</sup>, compared in hexfloat.
+  *Symptom: a Keplerian mean-anomaly state that differs between the
+  engine and the form.*
 
 ## 8. Tooling pitfalls (Windows-flavoured)
 

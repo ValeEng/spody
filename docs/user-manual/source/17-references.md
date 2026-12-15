@@ -50,6 +50,9 @@ and data products follow the articles.
 - Clohessy, W. H., Wiltshire, R. S. (1960). Terminal guidance system
   for satellite rendezvous. *Journal of the Aerospace Sciences* 27(9),
   653&ndash;658.
+- Danby, J. M. A. (1988). *Fundamentals of Celestial Mechanics*, 2nd
+  ed. Willmann-Bell. &mdash; Kepler's equation: starting value and
+  root bracket (sect. 6.6).
 - Dormand, J. R., Prince, P. J. (1980). A family of embedded
   Runge-Kutta formulae. *Journal of Computational and Applied
   Mathematics* 6(1), 19&ndash;26. &mdash; `rkdp45`.
@@ -108,6 +111,10 @@ and data products follow the articles.
   NRLMSISE-00 empirical model of the atmosphere: statistical
   comparisons and scientific issues. *Journal of Geophysical Research*
   107(A12), 1468.
+- Press, W. H., Teukolsky, S. A., Vetterling, W. T., Flannery, B. P.
+  (2007). *Numerical Recipes: The Art of Scientific Computing*, 3rd
+  ed. Cambridge University Press. &mdash; Newton's method safeguarded
+  by bisection (sect. 9.4), Kepler's equation.
 - Remondi, B. W. (2004). Computing satellite velocity using the
   broadcast ephemeris. *GPS Solutions* 8(3), 181&ndash;183.
 - Rodriguez-Solano, C. J., Hugentobler, U., Steigenberger, P. (2012).
