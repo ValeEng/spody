@@ -679,7 +679,7 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
     const double t_end = spody_ctx_t_of_label(&w->ctx, cfg->duration_s);
     const double eps   = 1.0e-9;
 
-    /* Adaptive harmonics degree. Both stepping loops below re-pick it
+    /* Adaptive harmonics degree. The stepping loop below re-picks it
      * right after clipping h and right before the step, which is the
      * only correct place: once per step, so every stage of that step
      * sees the same field. Off, the run keeps the fixed
@@ -694,61 +694,66 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
         t_disc = spody_next_force_discontinuity(&w->ctx, &w->integ);
     }
 
-    if (cfg->output_mode == SPODY_OUT_FIXED) {
-        const double dt = cfg->output_interval_s;
-        /* Grid sample k sits at k * dt, one rounding away from the
-         * exact product. Accumulating t_next += dt instead adds one
-         * rounding per sample: with a dt that is not a whole number
-         * of seconds the grid wanders off its nominal epochs (0.1 ms
-         * after a month at dt = 1.1 s) and the sample on the last
-         * epoch can be lost to the endpoint record. */
-        long long k_next = 1;
-        double label_next = dt;
-        double t_next   = spody_ctx_t_of_label(&w->ctx, label_next);
-        double t_last_emitted = w->integ.t;
+    /* One stepping loop for both output modes; they differ only in what
+     * an accepted step writes: the grid samples that fell inside it
+     * (fixed) or the step's own end state (step). */
+    const int fixed = (cfg->output_mode == SPODY_OUT_FIXED);
+    const double dt = cfg->output_interval_s;   /* fixed mode only */
+    /* Grid sample k sits at k * dt, one rounding away from the exact
+     * product. Accumulating t_next += dt instead adds one rounding per
+     * sample: with a dt that is not a whole number of seconds the grid
+     * wanders off its nominal epochs (0.1 ms after a month at dt =
+     * 1.1 s) and the sample on the last epoch can be lost to the
+     * endpoint record. */
+    long long k_next = 1;
+    double label_next = dt;
+    double t_next = fixed ? spody_ctx_t_of_label(&w->ctx, label_next) : 0.0;
+    double t_last_emitted = w->integ.t;
 
-        while (w->integ.t < t_end - eps) {
-            double h_remain = t_end - w->integ.t;
-            if (w->integ.h > h_remain) w->integ.h = h_remain;
-            double h_keep = 0.0;
-            const int crossing = stops && clip_to_discontinuity(w, t_disc, &h_keep);
+    while (w->integ.t < t_end - eps) {
+        double h_remain = t_end - w->integ.t;
+        if (w->integ.h > h_remain) w->integ.h = h_remain;
+        double h_keep = 0.0;
+        const int crossing = stops && clip_to_discontinuity(w, t_disc, &h_keep);
 
-            /* A changed degree is a changed vector field: the FSAL
-             * derivative the integrator kept from the previous step was
-             * evaluated on the old one and must not seed this step. */
-            if (adapt_hg
-                && spody_adapt_hgdegree(w->integ.t, w->integ.y,
-                                        w->integ.h, &w->ctx)) {
-                spody_integrator_invalidate_fsal(&w->integ);
-            }
-            int s = spody_propagate_onestep(&w->integ);
-            if (s != SPODY_INTEG_OK) {
-                spody_error_set(err, SPODY_ERR_INTERNAL,
-                        "integrator failed (rc=%d) at t=%.6g s, h=%.6g s",
-                        s, w->integ.t, w->integ.h_old);
-                rc = SPODY_ERR_INTERNAL; goto cleanup;
-            }
-            if (crossing) {
-                spody_integrator_invalidate_fsal(&w->integ);
-                w->integ.h = h_keep;
-            }
-            if (stops && next_stop_or_undo(w, &t_disc)) continue;
+        /* A changed degree is a changed vector field: the FSAL
+         * derivative the integrator kept from the previous step was
+         * evaluated on the old one and must not seed this step. */
+        if (adapt_hg
+            && spody_adapt_hgdegree(w->integ.t, w->integ.y,
+                                    w->integ.h, &w->ctx)) {
+            spody_integrator_invalidate_fsal(&w->integ);
+        }
+        int s = spody_propagate_onestep(&w->integ);
+        if (s != SPODY_INTEG_OK) {
+            spody_error_set(err, SPODY_ERR_INTERNAL,
+                    "integrator failed (rc=%d) at t=%.6g s, h=%.6g s",
+                    s, w->integ.t, w->integ.h_old);
+            rc = SPODY_ERR_INTERNAL; goto cleanup;
+        }
+        if (crossing) {
+            spody_integrator_invalidate_fsal(&w->integ);
+            w->integ.h = h_keep;
+        }
+        if (stops && next_stop_or_undo(w, &t_disc)) continue;
 
-            /* Events first: a stop-class trigger inside this step caps
-             * the grid drain below, so no sample past the impact -- a
-             * state inside the body, later than the record that closes
-             * the file -- is ever written. */
-            int first = -1;
-            int ev_rc = check_events(events, n_events, &w->ctx, &w->integ,
-                                      evt, batch_sink, &first);
-            if (ev_rc < 0) {
-                spody_error_set(err, SPODY_ERR_IO,
-                        "events_log write failed at t=%.6g s", w->integ.t);
-                rc = SPODY_ERR_IO; goto cleanup;
-            }
+        /* Events first: the accepted step that contains a stop-class
+         * trigger ends inside the body. Its end state (step mode) and
+         * any grid sample past the trigger (fixed mode) are states
+         * later than the record that closes the file, and are never
+         * written. */
+        int first = -1;
+        int ev_rc = check_events(events, n_events, &w->ctx, &w->integ,
+                                  evt, batch_sink, &first);
+        if (ev_rc < 0) {
+            spody_error_set(err, SPODY_ERR_IO,
+                    "events_log write failed at t=%.6g s", w->integ.t);
+            rc = SPODY_ERR_IO; goto cleanup;
+        }
+
+        if (fixed) {
             const double t_stop = (ev_rc > 0) ? events[first].t_trigger
                                               : t_end;
-
             /* Drain every grid sample that fell into the just-completed
              * interval [t_old, t]. Quintic Hermite dense output on (r, v)
              * with the step's end accelerations: the cubic on r and v
@@ -774,114 +779,8 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
                 label_next = (double)++k_next * dt;
                 t_next = spody_ctx_t_of_label(&w->ctx, label_next);
             }
-
-            /* A stop-class event ended the propagation inside this
-             * step: close the output on the trigger state, the physical
-             * end of the run, and leave. */
-            if (ev_rc > 0) {
-                stop_ev = &events[first];
-                spody_log_printf(
-                    "  %sIMPACT: body NAIF=%d, t=%.3f s, |r|=%.3f km (R=%.3f km)\n",
-                    w->log_prefix, events[first].naif_id,
-                    spody_ctx_label(&w->ctx, events[first].t_trigger),
-                    events[first].distance_at_trigger, events[first].radius_km);
-                if (emit_trajectory(csv, bin, w,
-                                    spody_ctx_label(&w->ctx, events[first].t_trigger),
-                                    events[first].y_trigger) < 0) {
-                    spody_error_set(err, SPODY_ERR_IO,
-                            "trajectory write failed on impact record");
-                    rc = SPODY_ERR_IO; goto cleanup;
-                }
-                if (acc && emit_breakdown(acc, w,
-                                          events[first].t_trigger,
-                                          events[first].y_trigger) < 0) {
-                    spody_error_set(err, SPODY_ERR_IO,
-                            "accelerations write failed on impact record");
-                    rc = SPODY_ERR_IO; goto cleanup;
-                }
-                goto cleanup;   /* normal termination via impact */
-            }
-        }
-
-        /* If duration_s is not a clean multiple of dt, append the endpoint
-         * so the user always sees the final integrator state. */
-        if (t_end - t_last_emitted > eps) {
-            if (emit_trajectory(csv, bin, w, spody_ctx_label(&w->ctx, w->integ.t),
-                                w->integ.y) < 0) {
-                spody_error_set(err, SPODY_ERR_IO,
-                        "write failed on endpoint record");
-                rc = SPODY_ERR_IO; goto cleanup;
-            }
-            if (acc && emit_breakdown(acc, w,
-                                      w->integ.t, w->integ.y) < 0) {
-                spody_error_set(err, SPODY_ERR_IO,
-                        "accelerations write failed on endpoint record");
-                rc = SPODY_ERR_IO; goto cleanup;
-            }
-        }
-    } else {
-        /* STEP mode: one record per accepted integrator step. */
-        while (w->integ.t < t_end - eps) {
-            double h_remain = t_end - w->integ.t;
-            if (w->integ.h > h_remain) w->integ.h = h_remain;
-            double h_keep = 0.0;
-            const int crossing = stops && clip_to_discontinuity(w, t_disc, &h_keep);
-
-            /* A changed degree is a changed vector field: the FSAL
-             * derivative the integrator kept from the previous step was
-             * evaluated on the old one and must not seed this step. */
-            if (adapt_hg
-                && spody_adapt_hgdegree(w->integ.t, w->integ.y,
-                                        w->integ.h, &w->ctx)) {
-                spody_integrator_invalidate_fsal(&w->integ);
-            }
-            int s = spody_propagate_onestep(&w->integ);
-            if (s != SPODY_INTEG_OK) {
-                spody_error_set(err, SPODY_ERR_INTERNAL,
-                        "integrator failed (rc=%d) at t=%.6g s, h=%.6g s",
-                        s, w->integ.t, w->integ.h_old);
-                rc = SPODY_ERR_INTERNAL; goto cleanup;
-            }
-            if (crossing) {
-                spody_integrator_invalidate_fsal(&w->integ);
-                w->integ.h = h_keep;
-            }
-            if (stops && next_stop_or_undo(w, &t_disc)) continue;
-            /* Events first, for the same reason as in fixed mode: the
-             * accepted step that contains a stop-class trigger ends
-             * inside the body, and that state must not be the record
-             * that closes the file. */
-            int first = -1;
-            int ev_rc = check_events(events, n_events, &w->ctx, &w->integ,
-                                      evt, batch_sink, &first);
-            if (ev_rc < 0) {
-                spody_error_set(err, SPODY_ERR_IO,
-                        "events_log write failed at t=%.6g s", w->integ.t);
-                rc = SPODY_ERR_IO; goto cleanup;
-            }
-            if (ev_rc > 0) {
-                stop_ev = &events[first];
-                spody_log_printf(
-                    "  %sIMPACT: body NAIF=%d, t=%.3f s, |r|=%.3f km (R=%.3f km)\n",
-                    w->log_prefix, events[first].naif_id,
-                    spody_ctx_label(&w->ctx, events[first].t_trigger),
-                    events[first].distance_at_trigger, events[first].radius_km);
-                if (emit_trajectory(csv, bin, w,
-                                    spody_ctx_label(&w->ctx, events[first].t_trigger),
-                                    events[first].y_trigger) < 0) {
-                    spody_error_set(err, SPODY_ERR_IO,
-                            "trajectory write failed on impact record");
-                    rc = SPODY_ERR_IO; goto cleanup;
-                }
-                if (acc && emit_breakdown(acc, w,
-                                          events[first].t_trigger,
-                                          events[first].y_trigger) < 0) {
-                    spody_error_set(err, SPODY_ERR_IO,
-                            "accelerations write failed on impact record");
-                    rc = SPODY_ERR_IO; goto cleanup;
-                }
-                goto cleanup;   /* normal termination via impact */
-            }
+        } else if (ev_rc <= 0) {
+            /* step mode: one record per accepted step */
             if (emit_trajectory(csv, bin, w, spody_ctx_label(&w->ctx, w->integ.t),
                                 w->integ.y) < 0) {
                 spody_error_set(err, SPODY_ERR_IO,
@@ -894,6 +793,50 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
                         "accelerations write failed at t=%.6g s", w->integ.t);
                 rc = SPODY_ERR_IO; goto cleanup;
             }
+        }
+
+        /* A stop-class event ended the propagation inside this step:
+         * close the output on the trigger state, the physical end of
+         * the run, and leave. */
+        if (ev_rc > 0) {
+            stop_ev = &events[first];
+            spody_log_printf(
+                "  %sIMPACT: body NAIF=%d, t=%.3f s, |r|=%.3f km (R=%.3f km)\n",
+                w->log_prefix, events[first].naif_id,
+                spody_ctx_label(&w->ctx, events[first].t_trigger),
+                events[first].distance_at_trigger, events[first].radius_km);
+            if (emit_trajectory(csv, bin, w,
+                                spody_ctx_label(&w->ctx, events[first].t_trigger),
+                                events[first].y_trigger) < 0) {
+                spody_error_set(err, SPODY_ERR_IO,
+                        "trajectory write failed on impact record");
+                rc = SPODY_ERR_IO; goto cleanup;
+            }
+            if (acc && emit_breakdown(acc, w,
+                                      events[first].t_trigger,
+                                      events[first].y_trigger) < 0) {
+                spody_error_set(err, SPODY_ERR_IO,
+                        "accelerations write failed on impact record");
+                rc = SPODY_ERR_IO; goto cleanup;
+            }
+            goto cleanup;   /* normal termination via impact */
+        }
+    }
+
+    /* Fixed mode: if duration_s is not a clean multiple of dt, append the
+     * endpoint so the user always sees the final integrator state. */
+    if (fixed && t_end - t_last_emitted > eps) {
+        if (emit_trajectory(csv, bin, w, spody_ctx_label(&w->ctx, w->integ.t),
+                            w->integ.y) < 0) {
+            spody_error_set(err, SPODY_ERR_IO,
+                    "write failed on endpoint record");
+            rc = SPODY_ERR_IO; goto cleanup;
+        }
+        if (acc && emit_breakdown(acc, w,
+                                  w->integ.t, w->integ.y) < 0) {
+            spody_error_set(err, SPODY_ERR_IO,
+                    "accelerations write failed on endpoint record");
+            rc = SPODY_ERR_IO; goto cleanup;
         }
     }
 
