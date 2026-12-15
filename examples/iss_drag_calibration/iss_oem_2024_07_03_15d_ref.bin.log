@@ -1,0 +1,16 @@
+conversion log : examples/iss_drag_calibration/iss_oem_2024_07_03_15d_ref.bin.log
+command        : spody convert oem examples/iss_drag_calibration/ISS_OEM_2024-07-03.txt examples/iss_drag_calibration/iss_oem_2024_07_03_15d_ref.bin
+started (UTC)  : 2026-12-15T17:52:46Z
+SpOdy app      : 0.5.0-beta
+spody-core     : 2.0.0  (git 6113582, built 2026-12-15T17:51:58Z)
+input          : examples/iss_drag_calibration/ISS_OEM_2024-07-03.txt
+                 718168 bytes, sha256 4bd94222d39c842d8bbc7effef7f5b2ed700672b75996adeaa32a9e92df48b33
+spody convert oem: 1 file -> examples/iss_drag_calibration/iss_oem_2024_07_03_15d_ref.bin
+oem: 5403 records (1 file, et=773280069.184038..774576069.183621, 360.000 h, 0 overlapping records skipped)
+oem: time anchor t0 = ET 773280069.1840384 s past J2000 TDB [0x1.70ba8a2978e92p+29] = 2024-185T12:00:00.000000 UTC
+oem: time column t = ET - t0; last record t = 1295999.9995830059 s, ET 774576069.18362141 [0x1.7158be29780e8p+29] = 2024-200T12:00:00.000000 UTC; 5403 records
+OK -- wrote examples/iss_drag_calibration/iss_oem_2024_07_03_15d_ref.bin
+output         : examples/iss_drag_calibration/iss_oem_2024_07_03_15d_ref.bin
+                 302592 bytes, sha256 5dec0b9ec4f14798ddaa7368eed35dcd4a0b622e12840c440f2cb7c0a8b451f7
+result         : OK
+elapsed        : 0.034 s
