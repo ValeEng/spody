@@ -457,8 +457,9 @@ Ordered roughly by what unlocks the most for users.
 - [ ] Additional examples: GEO with SRP
 - [ ] Conjunction analysis (close-approach screening and collision
       probability)
-- [ ] Absolute epoch in the trajectory binaries, so the Analysis-tab
-      diff can align two files that start at different instants
+- [ ] Analysis-tab diff of two files that start at different instants
+      (the trajectory binaries now carry their start epoch; today the
+      diff refuses such a pair)
 
 ---
 

@@ -359,6 +359,12 @@ conversions agree with the engine to the last bit. [Chapter 10.]
 cannonball model: a single A/m and Cr, with the shadow of every
 modelled body. [Chapter 6.]
 
+**Start epoch.** &mdash; The ET of `t = 0` in a trajectory binary,
+kept in its header (format version 2): a propagation's `et_start_s`,
+or a converted reference's first record. The Analysis-tab diff
+refuses two files whose start epochs differ, and `spody calibrate` a
+reference whose start epoch is not `et_start_s`. [Chapters 11, 12.]
+
 **Step mode.** &mdash; The `output.mode = "step"` value: one
 output record per accepted integrator step, irregular sampling.
 Opposed to the fixed output grid. [Chapter 6.]

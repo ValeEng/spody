@@ -678,8 +678,9 @@ already cached the aligned pair &mdash; the Info tab appends a
 section named after the plot label with:
 
 - the A and B filenames;
-- the alignment note ("B interpolated onto A's grid") when the
-  two grids didn't match;
+- the alignment note ("B interpolated onto A's grid", preceded by
+  "start epochs not checked" when a file carries no start epoch;
+  chapter 11);
 - |&Delta;r| **max / mean / RMS / final** [km];
 - |&Delta;v| **max / mean / RMS / final** [km/s];
 - |&Delta;r| **linear growth** as the least-squares slope in

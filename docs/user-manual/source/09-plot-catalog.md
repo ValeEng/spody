@@ -253,17 +253,17 @@ of them in the plot tree requires **exactly two** trajectory files
 selected in the file tree (sorted top-down = A then B); the dispatch
 applies the operation and renders the result.
 
-If the two files share the same time grid sample-by-sample, the
-subtraction is direct. If they do not, B is automatically
+The two files must start at the same epoch, which each trajectory
+binary records in its header: two different start epochs are refused
+with a message giving how far apart they are, and a file without one
+(an older binary, a CR3BP run) is compared from `t = 0` with
+`(start epochs not checked)` in the plot title. B is then always
 interpolated onto A's time grid restricted to the overlap window:
 position uses cubic Hermite interpolation with B's `v` as the
 analytical derivative, velocity uses linear per-component; a B with
 no velocities (an SP3 reference) is read with a 10-node Lagrange
 polynomial instead, its derivative giving the velocity (chapter 11).
-The
-plot title gets a `(B interpolated)` suffix and the info label
-states the interpolation parameters so you know the diff is not
-direct.
+The info label states the interpolation parameters.
 
 Time-window mismatches with no overlap are reported with a clean
 message rather than a numpy traceback.

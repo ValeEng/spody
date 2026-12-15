@@ -246,7 +246,9 @@ sp3: time column t = ET - t0; last record t = 604680.0001899004 s, ET 759671949.
 The decimal value has 17 significant digits, enough to read back the
 exact double; the bracketed hexadecimal is the same double bit for
 bit (`float.fromhex` in Python, `strtod` in C). Every absolute epoch
-of the file is `ET = t0 + t`. The UTC reading (ISO 8601 ordinal date,
+of the file is `ET = t0 + t`. The binary carries the same `t0` in its
+own header (*Output binary formats*), so a copy of the file that has
+lost its log still knows its epoch. The UTC reading (ISO 8601 ordinal date,
 day of year) is for people; the ET is the value to compute with.
 `convert gp` writes no file and no log.
 
@@ -673,7 +675,11 @@ Requirements, checked up front:
   configured; a density scale is unobservable otherwise);
 - `[simulation].et_start_s` equals the epoch of the reference's
   first record &mdash; the same 0-anchored-time contract as the
-  Analysis-tab diff workflow;
+  Analysis-tab diff workflow. A reference in format version 2 carries
+  that epoch in its header (*Output binary formats* below) and is
+  refused, with both epochs and their distance in seconds, when it
+  differs from `et_start_s` by any amount; a version 1 reference has
+  no epoch and is trusted;
 - the reference is a `SPDYOUT_` binary with **full states**
   (`convert gps`, `convert glonass` or `convert oem`). SP3-derived
   binaries carry zero velocities and are rejected: each window
@@ -881,7 +887,7 @@ Every binary starts with the same **24-byte header**:
 | 0      | 8     | ASCII magic (no NUL terminator)         |
 | 8      | 4     | uint32 little-endian version            |
 | 12     | 4     | uint32 little-endian payload metadata   |
-| 16     | 8     | reserved (two zeroed uint32)            |
+| 16     | 8     | reserved (two zeroed uint32); `SPDYOUT_` version 2: the start epoch (below) |
 
 The three magics are `SPDYOUT_` for trajectories, `SPDYACC_` for
 the per-force accelerations breakdown, and `SPDYEVT_` for events.
@@ -894,7 +900,16 @@ format:
 
 ### `SPDYOUT_` &mdash; trajectory
 
+- Version: 2 (version 1 files, written by earlier releases, are still
+  read, without a start epoch).
 - Payload: `state_dim` (always `6` today, meaning `r, v`).
+- Bytes 16&ndash;23: the **start epoch**, a little-endian double: the
+  ET (TDB seconds past J2000) of `t = 0`, the exact value the writer
+  used. A propagation writes its `et_start_s` (each batch case its
+  own), a converter the epoch of its first record (the same double
+  as the time anchor of its conversion log). NaN when the scenario
+  has no `et_start_s` (CR3BP, two-body). Every record sits at
+  `ET = epoch + t`.
 - Record: 7 little-endian doubles in order
   `t, x, y, z, vx, vy, vz`.
 - Record size: 56 bytes.
@@ -946,4 +961,6 @@ companion to the GUI and lives in the `spody_io` package
 distributed alongside the GUI bundle. Importing it from a script
 gives you `read_trajectory`, `read_accelerations`, `read_events`,
 `read_uq_moments` and `read_uq_clouds`, which return structured
-`ndarray`s (`read_header` reads the 24-byte header alone).
+`ndarray`s (`read_header` reads the 24-byte header alone;
+`read_trajectory_epoch` returns a trajectory's start epoch, `None`
+when the file has none).

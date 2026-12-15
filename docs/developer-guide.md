@@ -93,7 +93,7 @@ All little-endian, 8-byte magic + version/dim header:
 
 | Magic | Contents | Writer | Reader |
 |---|---|---|---|
-| `SPDYOUT_` | trajectory records `(t, x, y, z, vx, vy, vz)`; `t` is seconds since the run's `et_start_s` | `sim_run.c`, GNSS/SP3 converters | `spody_io/traj.py` |
+| `SPDYOUT_` | trajectory records `(t, x, y, z, vx, vy, vz)`; `t` is seconds since the run's `et_start_s`. Version 2 keeps that start epoch (ET of `t = 0`, a double, NaN = none) in the header's bytes 16..23; version 1 (zero padding there) is still read, epoch unknown. Written and read only through spody-core `spody_write_trajectory_header` / `spody_read_trajectory_header` (`spody_io.h`) | `sim_run.c`, GNSS/SP3/OEM converters | `spody_io/traj.py` (`read_trajectory`, `read_trajectory_epoch`, mirror of the core reader), `calibrate.c` |
 | `SPDYACC_` | per-force acceleration breakdown (v4: `acc_earthradiation` appended, 432 B; v3 adds `acc_relativity`, 408 B; v2 `acc_solidtides`, 384 B; v1 360 B; all still read) | `sim_run.c` | `spody_io/accel.py` |
 | `SPDYEVT_` | per-run events | `sim_run.c` | `spody_io/events.py` |
 | `SPDYEVTB` | batch-aggregated events (extra `case_idx`; record struct `BatchEventRecord` in `sim_run.h`) | `sim_run.c` (batch, uncertainty) | `spody_io/events.py`, `uncertainty.c` (reads impacts back) |
@@ -1457,10 +1457,19 @@ Checklist, in order:
 
 1. **Converter (if any) first, in the core clone** (§3.1 dance):
    new `include/spody_<fmt>.h` + `src/spody_<fmt>.c`, license
-   header, static preamble writer per file (the existing converters
-   deliberately keep their own copies), 0-anchored time column (the
-   absolute epoch travels in the TOML's `et_start_s` — this is the
-   workflow-wide contract). Add the source to the core
+   header, the `SPDYOUT_` preamble written **only** through
+   `spody_write_trajectory_header` (`spody_io.h`; never a private
+   copy, the four per-converter copies were merged into it in
+   2026-12), 0-anchored time column. The absolute epoch of `t = 0`
+   goes into that header: a converter learns it from its first
+   record, so it writes NaN first and, after the records, seeks back
+   to offset 0 and writes the header again with that epoch (see any
+   of `spody_sp3.c` / `spody_gps.c` / `spody_glonass.c` /
+   `spody_oem.c`). It must be the same double the log's time anchor
+   prints (`spody_log_time_anchor`); a propagation's TOML pairs with
+   the reference only when its `et_start_s` is that double — this is
+   the workflow-wide contract, checked by the GUI diff and by
+   `spody calibrate`. Add the source to the core
    `CMakeLists.txt` **and the header to `spody_core.h`** (forgetting
    the umbrella means the app cannot see the symbol).
 2. **Epoch arithmetic**: never build ET through a full-magnitude JD
@@ -2495,6 +2504,20 @@ Each entry: the rule, and the symptom you'll see if you break it.
   anyone who sorts by `t`.*
 - **Wire formats are append-only** (§1.2): readers in the wild parse
   old files. *Symptom: `spody_io` exceptions on historical runs.*
+- **Two trajectories are compared at the same instants, never at
+  "nearly" the same ones.** The GUI diff (`align_or_interp` in
+  `analysis/plots_diff.py`) refuses two files whose header start
+  epochs differ, then always interpolates B onto A's grid. Do not add
+  back a shortcut that subtracts samples directly when the two time
+  columns agree within a tolerance: a time offset `dt` reads as a
+  position difference `|v| dt` (7.5 m per millisecond at 7.5 km/s).
+  On coinciding grids the cubic Hermite returns B's samples bit for
+  bit, so the shortcut buys nothing. A new writer of `SPDYOUT_`
+  files must put the true epoch of `t = 0` in the header (NaN when
+  there is none), or every diff against its files is unchecked.
+  *Symptom of breakage: metres of "difference" between two runs of
+  the same orbit, or a reference compared at a shifted time without
+  any warning.*
 - **Every dispersed quantity has its own random substream.** A Monte
   Carlo draw is `spody_random` word k of `(seed, case, substream)`:
   substream 0 = the initial state, a parameter = FNV-1a 64 of its

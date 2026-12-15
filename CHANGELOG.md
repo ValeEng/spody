@@ -6,7 +6,42 @@ match the git tags published on `github.com/ValeEng/spody/releases`.
 
 ## Unreleased
 
+### Changed
+
+- **Trajectory binaries carry their start epoch** (`SPDYOUT_` format
+  version 2). Bytes 16&ndash;23 of the header, two zero words until
+  now, hold the ET of `t = 0` as a double, the exact value the writer
+  used: a propagation's `et_start_s` (each batch case its own), a
+  converter's first record (the same double as the time anchor of its
+  conversion log), NaN when the scenario has no `et_start_s`. The file
+  size and every record are unchanged: on the GPS G11, GLONASS R03,
+  CR3BP L4 and batch examples, the seven bundled references
+  reconverted and the 30 ISS calibration arcs, the records are
+  byte-identical to those written before this change. Version 1 files are still
+  read, without an epoch; a reader of an earlier release refuses
+  version 2 files. spody-core writes and reads the header in one place
+  (`spody_write_trajectory_header` / `spody_read_trajectory_header`)
+  instead of four converter copies; `spody_io.read_trajectory_epoch`
+  is its Python mirror. The ISS reference in
+  `examples/iss_drag_calibration/` is regenerated in version 2, with
+  its conversion log.
+- **`spody calibrate` checks the reference's epoch.** A version 2
+  reference whose start epoch differs from `et_start_s` is refused,
+  with both epochs and their distance in seconds.
+
 ### Fixed
+
+- **The Analysis-tab diff no longer compares samples taken at
+  different times.** When the two time columns agreed within 1 ms it
+  subtracted the samples directly, so B at `t + dt` was taken as
+  simultaneous with A at `t`: two copies of the same ISS orbit
+  (7.65 km/s) 0.9 ms apart read 6.90 m of difference, 0.000 m once
+  interpolated. B is now always interpolated onto A's grid (on
+  coinciding grids that returns B's own samples bit for bit). Two
+  files whose start epochs differ are refused with the distance in
+  seconds (the GLONASS R03 run against its CODE SP3 reference: 918 s);
+  a file without a start epoch is compared from `t = 0`, with
+  `(start epochs not checked)` in the plot title and the info panel.
 
 - **Kepler's equation converges for every eccentricity below 1**
   (spody-core `spody_kepler_solve_E`, its twin `spopy.kepler_solve_E`;

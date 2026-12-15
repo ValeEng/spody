@@ -45,24 +45,20 @@ the selection so the second Ctrl-click is not needed.
 
 ## Time-grid alignment
 
-The diff dispatcher checks the two arrays' time columns before
-subtracting. Two paths:
+The diff dispatcher first checks that the two files start at the same
+instant (*Both files must share `t = 0`* below), then always
+interpolates B onto A's grid, restricted to the **overlapping time
+window**. There is no shortcut that subtracts the samples directly
+when the two time columns look alike: B at `t + dt` would then be
+taken as simultaneous with A at `t`, and the satellite's motion in
+`dt` would show up as a difference, `|v| dt`. On the ISS (7.65 km/s),
+two copies of the same orbit 0.9 ms apart read 6.90 m of difference
+that way, 0.000 m through the interpolation. Where the two grids do
+coincide, the interpolation returns B's own samples bit for bit.
 
-### Fast path: aligned grids
+### Cubic-Hermite interpolation
 
-If A and B share the same time grid sample-by-sample (every pair
-of times matches within 1 ms), both arrays pass through unchanged
-and the diff is computed directly. This is the case when both
-runs were produced by SpOdy at the same `output.mode = fixed`
-with the same `output.interval_s`, or are otherwise known to be on
-the same fixed grid.
-
-The plot title shows `A = …    B = …` without further annotation.
-
-### Slow path: cubic-Hermite interpolation
-
-If the grids do not match, B is interpolated onto A's grid
-restricted to the **overlapping time window**:
+B is interpolated onto A's grid:
 
 - **Position** uses cubic Hermite interpolation, with B's velocity
   vector as the analytical derivative at each sample. This gives
@@ -70,10 +66,9 @@ restricted to the **overlapping time window**:
   polynomial position trajectory up to cubic order.
 - **Velocity** uses per-component linear interpolation.
 
-The plot title appends `(B interpolated)` and the info label
-records the parameters in the form
-`B interpolated onto A's grid (46053 -> 8640 samples,
-cubic Hermite on r, linear on v)`.
+The info label and the Info tab's *Alignment* row record the
+parameters in the form `B interpolated onto A's grid (46053 -> 8640
+samples, cubic Hermite on r, linear on v)`.
 
 When the two time windows have no overlap at all (one run started
 after the other ended), the dispatcher reports `no overlap` cleanly
@@ -83,8 +78,9 @@ and refuses to render anything.
 
 `spody convert sp3` writes zero velocities, because an SP3 file
 carries positions only. A B file whose velocity columns are all
-exactly zero takes neither path above: Hermite would use v = 0 as the
-slope, and the velocity diff would be A's velocity itself. Instead,
+exactly zero cannot use the Hermite interpolation: it would take
+v = 0 as the slope, and the velocity diff would be A's velocity
+itself. Instead,
 on every A epoch inside B's span, the dispatcher fits a Lagrange
 polynomial through the 10 B positions centred on that epoch (the
 standard way to read a precise orbit, reviewed by Schenewerk 2003;
@@ -92,26 +88,47 @@ the same polynomial as spody-core's `spody_interp_lagrange`,
 mirrored bit for bit by `spopy.interp_lagrange`) and takes its
 derivative as B's velocity. On B's own epochs the position is the B
 sample itself. An epoch that two consecutive SP3 day files both carry
-(the midnight between them) is used once. This path is taken on
-matching grids too, so that the velocity diff is meaningful; the info
-label reads `B has positions only: 10-node Lagrange onto A's grid
+(the midnight between them) is used once. The info label reads `B has positions only: 10-node Lagrange onto A's grid
 (… -> … samples, v = derivative)`.
 
 ### Both files must share `t = 0`
 
 The diff matches the two files on their time column `t`, the seconds
-since each file's own start: the trajectory binaries carry no
-absolute epoch. A propagation starts at its `et_start_s`; a converted
-reference starts at the time anchor its conversion log prints
-(chapter 12, *Conversion log*). The two must be the same instant, or
-every sample is compared with the reference at the wrong time. The
-bundled GPS example starts at the anchor of its broadcast and SP3
+since each file's own start. Each trajectory binary records the
+absolute epoch of that start in its header (chapter 12, *Binary
+output format*): a propagation writes its `et_start_s`, a converted
+reference the epoch of its first record, the same value as the time
+anchor of its conversion log. Before aligning, the dispatcher
+compares the two:
+
+- **Same epoch** (the same double, bit for bit): the diff runs.
+- **Different epochs**: the diff is refused with a message giving
+  both epochs and how many seconds apart they are. Every sample would
+  otherwise be compared with the reference at the wrong time.
+- **An epoch is missing**: a file written by an earlier release
+  (format version 1) or a scenario without `et_start_s` (CR3BP,
+  two-body) carries none. The diff runs from `t = 0`, the plot title
+  adds `(start epochs not checked)` and the info label says which
+  file has no epoch. Checking that the two start together is then up
+  to you.
+
+The bundled GPS example starts at the anchor of its broadcast and SP3
 references (both 2024-01-21 00:00 GPS time), so either reference
 diffs directly. The GLONASS example starts at the first broadcast
 epoch, 00:15 UTC, while its CODE SP3 reference starts at 00:00 GPS
-time, 918 s earlier: in the Analysis tab, diff it against the
-broadcast reference. Chapter 15 compares it with the SP3 in absolute
-time, outside the GUI.
+time, 918 s earlier: the Analysis tab refuses that pair, so diff it
+against the broadcast reference. Chapter 15 compares it with the SP3
+in absolute time, outside the GUI.
+
+### Which file is A
+
+B is interpolated onto A's grid, so put the **more sparsely sampled
+file as A**. The interpolation error of a cubic Hermite grows with the
+fourth power of the sampling interval: a GPS broadcast reference
+holds one state every 2 h, and interpolating it onto a run sampled
+every 15 min (run as A, reference as B) gives up to 83 km of
+difference that is all interpolation; the other way round (reference
+as A, run as B) the bundled 7-day G11 example reads 2666 m.
 
 ### Why cubic Hermite
 
@@ -125,8 +142,9 @@ signal a diff is meant to measure.
 
 Cubic Hermite interpolation with `v` as the analytical derivative
 catches the position curvature exactly to cubic order, reducing
-the interpolation error to negligible levels for any practical
-sampling cadence. We use linear interpolation for velocity
+the interpolation error to negligible levels when B is sampled
+densely along the orbit (for a sparse B, see *Which file is A*
+above). We use linear interpolation for velocity
 because velocity is smoother than position (one fewer derivative
 of the underlying acceleration field), and linear interpolation
 of v is adequate at the precision the diff plot needs.
@@ -345,7 +363,7 @@ diff plots into a 2&times;2 dashboard for a single overview shot:
 
 The canvas splits into a 2&times;2 grid showing all four diffs at
 once. The shared subtitle reports A, B, and the
-`(B interpolated)` annotation if applicable.
+`(start epochs not checked)` annotation if applicable.
 
 ## Validating against an external reference
 
