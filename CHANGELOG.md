@@ -56,6 +56,16 @@ match the git tags published on `github.com/ValeEng/spody/releases`.
   reference whose start epoch differs from `et_start_s` is refused,
   with both epochs and their distance in seconds.
 
+### Removed
+
+- **spody-core `spody_dense_eval`**, deprecated since 2026-10-05: the
+  cubic Hermite for RK45 steps had no caller, since the output grid,
+  the events and the discontinuity stops all use
+  `spody_dense_state_rv6`. The `SPODY_DEPRECATED` macro, used only by
+  it, goes too. The name stays reserved for a future dense output
+  independent of the integration method. No output changes
+  (byte-identical on the 17 regression cases).
+
 ### Fixed
 
 - **`h_max` limits backward steps too** (spody-core
