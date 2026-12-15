@@ -1297,15 +1297,25 @@ the batch table: the two must list the same targets and conditions.
 (+ `spody_atmosphere.{h,c}` for drag-like models);
 `src/toml_input.c`, `form/catalog.py` + `form/sections.py`.
 
-1. Implement the acceleration callback in `spody_forcemodels.c`
-   following the existing per-force pattern: read inputs from
-   `ForceModelContext`, add into the state derivative, **and write
-   the per-force contribution into the breakdown slots** — a force
-   missing from `SPDYACC_` is invisible to the Analysis tab and to
-   future debugging. Add it into `acc_total` at the same position
-   and with the same grouping as in `spody_force_rhs_default`: the
-   total is promised bit-identical to the right-hand side, and
-   regrouping a sum changes its rounding.
+1. Implement the acceleration callback in `spody_forcemodels.c` and
+   call it in **one place: `forces_eval`**, the single force chain
+   that both `spody_force_rhs_default` and `spody_force_breakdown`
+   run. Follow the existing per-force block: write into
+   `out = bd ? bd->acc_<force> : tmp`, then add `out` into
+   `acc_pert`. Checklist:
+   - [ ] **A breakdown slot.** A force missing from `SPDYACC_` is
+     invisible to the Analysis tab and to future debugging. A new
+     slot is *appended* to `ForceBreakdown` (wire formats are
+     append-only, §7): bump `SPODY_ACC_VERSION` in `sim_run.c` and
+     teach `spody_io/accel.py` the new record size.
+   - [ ] **Its place in the sum.** The block's position in
+     `forces_eval` is its position in the sum; perturbations go
+     roughly from the smallest to the largest, and the two-body term
+     stays last. Moving an existing block regroups the sum and
+     changes every output bit-wise.
+   - [ ] **Nothing else.** The RHS, the breakdown, its total and the
+     step-mode reuse of `ctx->rhs_breakdown` all follow from
+     `forces_eval`; there is no second sum to keep in step.
 2. Add the context fields it needs to `ForceModelContext` (set up in
    `sim_setup.c` from config; remember flat-copy rules if anything
    lands in `InputConfig`).
@@ -2235,6 +2245,27 @@ Each entry: the rule, and the symptom you'll see if you break it.
   bit for bit, while every accuracy check still passes — the carried
   stage is off by the size of the model change, far below any
   tolerance.*
+- **Step mode writes the RHS's own breakdown, and only when it is
+  provably the record's.** With `output.mode = "step"` and an
+  `accelerations_file`, `sim_run.c` points `ctx.rhs_breakdown` at the
+  worker's `rhs_bd`, so every RHS call leaves its per-force breakdown
+  there. `emit_breakdown` writes it instead of evaluating the forces
+  again only when all of these hold: the record is the integrator's
+  own state (`y == integ.y`, `t == integ.t`), `integ.fsal_valid` is
+  set (tested first: RK4 has no `f_now`), and `acc_total` equals
+  `integ.f_now[3..5]` bit for bit. Otherwise it recomputes: the
+  initial record, impact records, every fixed-mode sample, and the
+  step right after a discontinuity stop (FSAL invalidated). Two rules
+  follow. Never call the RHS between `spody_propagate_onestep` and
+  the record's write (the total check would catch it and fall back,
+  silently losing the speed-up). Never fill `rhs_breakdown` from a
+  shared context: it is written on every RHS call, so it is per
+  thread like the rest of `ForceModelContext`. Measured: ISS, 3 days,
+  step mode, RK45 1850 → 1582 ms with the accelerations file (1602 ms
+  without it), DOP853 745 → 709 ms. *Symptom of breakage: step-mode
+  `SPDYACC_` files that differ from a fixed-mode recomputation at the
+  same states, or the step-mode run with an accelerations file going
+  back to ~15 % slower than without one.*
 - **A run window is checked against the ephemeris before it starts.**
   `spody_get_ephposition` has no range check of its own: an epoch
   outside the mapped records indexes past the record array, and the

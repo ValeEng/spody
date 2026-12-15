@@ -8,6 +8,26 @@ match the git tags published on `github.com/ValeEng/spody/releases`.
 
 ### Changed
 
+- **Step mode writes the accelerations file at almost no cost.** With
+  `output.mode = "step"` and an `accelerations_file`, the breakdown
+  of each record is now the one the integrator computed at that
+  accepted state (its last force evaluation of the step), instead of
+  a fresh evaluation of every force. ISS, 3 days, step mode: RK45
+  1.85 s &rarr; 1.58 s (1.60 s without the file), DOP853 0.75 s
+  &rarr; 0.71 s. Every file is byte-identical to before: trajectory
+  and accelerations, step and fixed mode, RK45 and DOP853, TT time
+  scale and adaptive harmonics degree, on an ISS case with every
+  force on (SRP, Earth radiation, solid tide, relativity, three third
+  bodies) and on the GPS, GLONASS, CR3BP and batch examples.
+- **spody-core: one force chain.** `spody_force_rhs_default` and
+  `spody_force_breakdown` now run the same internal function, so the
+  breakdown total equals the integrator's acceleration by
+  construction and a new force is added in one place.
+  `ForceModelContext` gains `rhs_breakdown` (NULL by default: no
+  change for existing callers). Past `SPODY_FM_MAX_THIRD` third
+  bodies, the breakdown total now includes every body, as the RHS
+  does (the app allows at most that many, so no app output changes).
+
 - **Trajectory binaries carry their start epoch** (`SPDYOUT_` format
   version 2). Bytes 16&ndash;23 of the header, two zero words until
   now, hold the ET of `t = 0` as a double, the exact value the writer
