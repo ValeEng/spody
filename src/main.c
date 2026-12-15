@@ -1526,6 +1526,13 @@ static int cmd_convert(int argc, char **argv) {
                 "  that is not the one asked for.\n");
             return 1;
         }
+        /* atof reads "nan" and "inf" without complaint. */
+        if (!isfinite(epoch_mjd) || !isfinite(n0) || !isfinite(ecc)
+                || !isfinite(incl) || !isfinite(raan) || !isfinite(argp)
+                || !isfinite(ma) || !isfinite(bstar)) {
+            fprintf(stderr, "convert gp: every element must be a finite number\n");
+            return 1;
+        }
 
         spody_sgp4_elements el;
         el.epoch_mjd  = epoch_mjd;

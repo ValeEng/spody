@@ -203,10 +203,25 @@ static int req_string(toml_table_t *tbl, const char *section, const char *key,
     return SPODY_OK;
 }
 
+/* TOML 1.0 floats include nan, +inf and -inf. No SpOdy input has a
+ * meaning for them, and a non-finite value slips through every range
+ * check written as `x < lo || x > hi` (NaN compares false), so every
+ * float read from the scenario passes through here. */
+static int check_finite(double v, const char *section, const char *key,
+                        SpodyError *err) {
+    if (isfinite(v)) return SPODY_OK;
+    spody_error_set(err, SPODY_ERR_BAD_VALUE,
+            "'%s.%s' must be a finite number (got %g)", section, key, v);
+    return SPODY_ERR_BAD_VALUE;
+}
+
 static int req_double(toml_table_t *tbl, const char *section, const char *key,
                       double *out, SpodyError *err) {
     toml_datum_t d = toml_double_in(tbl, key);
-    if (d.ok) { *out = d.u.d; return SPODY_OK; }
+    if (d.ok) {
+        *out = d.u.d;
+        return check_finite(d.u.d, section, key, err);
+    }
     /* Accept ints transparently as doubles (TOML 1.0 distinguishes them
      * but most users will write `60.0` or `60` and mean the same thing.) */
     toml_datum_t di = toml_int_in(tbl, key);
@@ -275,7 +290,16 @@ static int req_vec3(toml_table_t *tbl, const char *section, const char *key,
     }
     for (int i = 0; i < 3; ++i) {
         toml_datum_t d = toml_double_at(a, i);
-        if (d.ok)  { out[i] = d.u.d; continue; }
+        if (d.ok)  {
+            out[i] = d.u.d;
+            if (!isfinite(d.u.d)) {
+                spody_error_set(err, SPODY_ERR_BAD_VALUE,
+                        "element %d of '%s.%s' must be a finite number "
+                        "(got %g)", i, section, key, d.u.d);
+                return SPODY_ERR_BAD_VALUE;
+            }
+            continue;
+        }
         toml_datum_t di = toml_int_at(a, i);
         if (di.ok) { out[i] = (double)di.u.i; continue; }
         spody_error_set(err, SPODY_ERR_BAD_TYPE,
@@ -460,6 +484,8 @@ static int parse_simulation(toml_table_t *root, InputConfig *cfg,
         toml_datum_t di = toml_int_in   (t, "et_start_s");
         if (d.ok)       { cfg->et_start_s = d.u.d;           cfg->has_et_start_s = 1; }
         else if (di.ok) { cfg->et_start_s = (double)di.u.i;  cfg->has_et_start_s = 1; }
+        if (d.ok && (rc = check_finite(d.u.d, "simulation", "et_start_s",
+                                       err))) return rc;
     }
 
     if ((rc = req_double(t, "simulation", "duration_s",
@@ -1004,6 +1030,8 @@ static int parse_force_model(toml_table_t *root, const char *toml_dir,
         if (d.ok) {
             cfg->density_scale = d.u.d;
             cfg->has_density_scale = 1;
+            if ((rc = check_finite(d.u.d, "force_model", "density_scale",
+                                   err))) return rc;
         }
     }
     {
@@ -1299,7 +1327,8 @@ static int parse_events(toml_table_t *root, InputConfig *cfg, SpodyError *err) {
     toml_datum_t eti = toml_int_in(t, "eclipse_threshold");
     if (et.ok || eti.ok) {
         cfg->eclipse_threshold = et.ok ? et.u.d : (double)eti.u.i;
-        if (cfg->eclipse_threshold < 0.0 || cfg->eclipse_threshold > 1.0) {
+        /* Written as "not inside" so that a NaN is rejected too. */
+        if (!(cfg->eclipse_threshold >= 0.0 && cfg->eclipse_threshold <= 1.0)) {
             spody_error_set(err, SPODY_ERR_BAD_VALUE,
                     "events.eclipse_threshold must be in [0, 1] (got %g)",
                     cfg->eclipse_threshold);
@@ -2763,7 +2792,10 @@ static int uq_opt_number(toml_table_t *t, const char *section, const char *key,
     *present = 0;
     if (!toml_key_exists(t, key)) return SPODY_OK;
     toml_datum_t d = toml_double_in(t, key);
-    if (d.ok) { *out = d.u.d; *present = 1; return SPODY_OK; }
+    if (d.ok) {
+        *out = d.u.d; *present = 1;
+        return check_finite(d.u.d, section, key, err);
+    }
     toml_datum_t di = toml_int_in(t, key);
     if (di.ok) { *out = (double)di.u.i; *present = 1; return SPODY_OK; }
     spody_error_set(err, SPODY_ERR_BAD_VALUE,
@@ -2780,7 +2812,7 @@ static int uq_read_matrix6(toml_table_t *t, const char *section,
         ok = row && toml_array_nelem(row) == 6;
         for (int j = 0; ok && j < 6; ++j) {
             toml_datum_t d = toml_double_at(row, j);
-            if (d.ok) { out[i * 6 + j] = d.u.d; continue; }
+            if (d.ok) { out[i * 6 + j] = d.u.d; ok = isfinite(d.u.d); continue; }
             toml_datum_t di = toml_int_at(row, j);
             if (di.ok) { out[i * 6 + j] = (double)di.u.i; continue; }
             ok = 0;
@@ -2788,7 +2820,7 @@ static int uq_read_matrix6(toml_table_t *t, const char *section,
     }
     if (!ok) {
         spody_error_set(err, SPODY_ERR_BAD_VALUE,
-                "'%s.%s' must be a 6x6 array of numbers "
+                "'%s.%s' must be a 6x6 array of finite numbers "
                 "([[...6...], ...6 rows...])", section, key);
         return SPODY_ERR_BAD_VALUE;
     }
