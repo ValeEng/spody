@@ -174,12 +174,27 @@ static int write_acc_header(FILE *fp) {
     return 0;
 }
 
-static int emit_breakdown(FILE *fp, const ForceModelContext *ctx,
+/* One record at (t, y). When (t, y) is the state the integrator has just
+ * accepted and the RHS left its breakdown in ctx.rhs_breakdown (step
+ * mode), that breakdown is written: the last RHS call of an accepted
+ * RK45/DOP853 step is the FSAL one at that state, and fsal_valid plus
+ * the equal total confirm it. Otherwise the forces are evaluated again.
+ * Both ways write the same bytes. */
+static int emit_breakdown(FILE *fp, SimulationWorker *w,
                           double t, const double *y) {
     if (!fp) return 0;
+    ForceBreakdown *last = w->ctx.rhs_breakdown;
     ForceBreakdown bd;
-    spody_force_breakdown(ctx, t, y, &bd);
-    if (fwrite(&bd, sizeof bd, 1, fp) != 1) return -1;
+    const ForceBreakdown *rec = &bd;
+    if (last && y == w->integ.y && t == w->integ.t && w->integ.fsal_valid
+        && memcmp(last->acc_total, w->integ.f_now + 3,
+                  sizeof last->acc_total) == 0) {
+        last->t = spody_ctx_label(&w->ctx, t);
+        rec = last;
+    } else {
+        spody_force_breakdown(&w->ctx, t, y, &bd);
+    }
+    if (fwrite(rec, sizeof *rec, 1, fp) != 1) return -1;
     return 0;
 }
 
@@ -610,6 +625,11 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
                     cfg->accelerations_file);
             rc = SPODY_ERR_IO; goto cleanup;
         }
+        /* Step mode writes the accepted states themselves: let the RHS
+         * keep its breakdown so emit_breakdown need not evaluate the
+         * forces again. Fixed mode writes interpolated states. */
+        if (cfg->output_mode == SPODY_OUT_STEP)
+            w->ctx.rhs_breakdown = &w->rhs_bd;
     }
     if (cfg->events_log[0]) {
         evt = fopen(cfg->events_log, "wb");
@@ -639,7 +659,7 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
         spody_error_set(err, SPODY_ERR_IO, "write failed on initial record");
         rc = SPODY_ERR_IO; goto cleanup;
     }
-    if (acc && emit_breakdown(acc, &w->ctx, w->integ.t, w->integ.y) < 0) {
+    if (acc && emit_breakdown(acc, w, w->integ.t, w->integ.y) < 0) {
         spody_error_set(err, SPODY_ERR_IO,
                 "write failed on initial accelerations record");
         rc = SPODY_ERR_IO; goto cleanup;
@@ -745,7 +765,7 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
                             "trajectory write failed at t=%.6g s", t_next);
                     rc = SPODY_ERR_IO; goto cleanup;
                 }
-                if (acc && emit_breakdown(acc, &w->ctx, t_next, y_q) < 0) {
+                if (acc && emit_breakdown(acc, w, t_next, y_q) < 0) {
                     spody_error_set(err, SPODY_ERR_IO,
                             "accelerations write failed at t=%.6g s", t_next);
                     rc = SPODY_ERR_IO; goto cleanup;
@@ -772,7 +792,7 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
                             "trajectory write failed on impact record");
                     rc = SPODY_ERR_IO; goto cleanup;
                 }
-                if (acc && emit_breakdown(acc, &w->ctx,
+                if (acc && emit_breakdown(acc, w,
                                           events[first].t_trigger,
                                           events[first].y_trigger) < 0) {
                     spody_error_set(err, SPODY_ERR_IO,
@@ -792,7 +812,7 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
                         "write failed on endpoint record");
                 rc = SPODY_ERR_IO; goto cleanup;
             }
-            if (acc && emit_breakdown(acc, &w->ctx,
+            if (acc && emit_breakdown(acc, w,
                                       w->integ.t, w->integ.y) < 0) {
                 spody_error_set(err, SPODY_ERR_IO,
                         "accelerations write failed on endpoint record");
@@ -853,7 +873,7 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
                             "trajectory write failed on impact record");
                     rc = SPODY_ERR_IO; goto cleanup;
                 }
-                if (acc && emit_breakdown(acc, &w->ctx,
+                if (acc && emit_breakdown(acc, w,
                                           events[first].t_trigger,
                                           events[first].y_trigger) < 0) {
                     spody_error_set(err, SPODY_ERR_IO,
@@ -868,7 +888,7 @@ int spody_run_simulation(const InputConfig *cfg, SimulationWorker *w,
                         "trajectory write failed at t=%.6g s", w->integ.t);
                 rc = SPODY_ERR_IO; goto cleanup;
             }
-            if (acc && emit_breakdown(acc, &w->ctx,
+            if (acc && emit_breakdown(acc, w,
                                       w->integ.t, w->integ.y) < 0) {
                 spody_error_set(err, SPODY_ERR_IO,
                         "accelerations write failed at t=%.6g s", w->integ.t);
@@ -898,6 +918,7 @@ cleanup:
     close_output(bin, cfg->bin_file,           &rc, err);
     close_output(acc, cfg->accelerations_file, &rc, err);
     close_output(evt, cfg->events_log,         &rc, err);
+    w->ctx.rhs_breakdown = NULL;
     free(events);
     return rc;
 }

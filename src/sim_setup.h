@@ -142,6 +142,11 @@ typedef struct {
     double             ds_one_k;
     ForceModelContext  ctx;
     IntegratorAllData  integ;
+    /* The breakdown each RHS call leaves behind (ctx.rhs_breakdown
+     * points here during a step-mode run that writes
+     * accelerations_file): the accelerations writer reuses it for the
+     * state the integrator has just accepted. */
+    ForceBreakdown     rhs_bd;
 
     /* Heap-owned, parallel: third_naif[i] <-> third_mu[i]. */
     int    *third_naif;
