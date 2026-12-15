@@ -31,6 +31,15 @@ match the git tags published on `github.com/ValeEng/spody/releases`.
 
 ### Fixed
 
+- **`h_max` limits backward steps too** (spody-core
+  `spody_propagate_untilend` with `t_end` in the past). The cap compared
+  the signed step with `h_max`, so a negative step was never limited:
+  on one period of a circular LEO with `h_max` = 20 s, DOP853 stepped
+  back by up to 152.6 s (40 steps against 292 forward) and RK45 by
+  22.4 s. Both now cap `|h|` and keep the sign, so the backward run
+  takes the same 292 steps as the forward one. The app propagates
+  forward only: every output is byte-identical (GPS G11 with RK45 and
+  DOP853, GLONASS R03, CR3BP L4, batch demo).
 - **The Analysis-tab diff no longer compares samples taken at
   different times.** When the two time columns agreed within 1 ms it
   subtracted the samples directly, so B at `t + dt` was taken as
