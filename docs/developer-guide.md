@@ -1846,8 +1846,9 @@ more than you gain, and it looks like an accuracy problem rather than
 a design one.
 
 The correct place is the stepping loop, immediately before
-`spody_propagate_onestep` and after `h` has been clipped — both loops
-in `sim_run.c` do exactly that for `spody_adapt_hgdegree`. Retries
+`spody_propagate_onestep` and after `h` has been clipped — the
+stepping loop in `sim_run.c` (one for both output modes) does exactly
+that for `spody_adapt_hgdegree`. Retries
 inside `step_rkdp45` reuse the decision, which is what you want: a
 retry only ever shrinks `h`, so a choice made for the larger `h`
 stays valid.
@@ -2521,11 +2522,14 @@ Each entry: the rule, and the symptom you'll see if you break it.
   not at `mjd_last_predicted`. *Symptom of breakage: a drag run past
   the daily horizon is bit-identical to the same run with drag off
   (measured: 0.0 m against 7.6 km per day for the ISS).*
-- **Nothing later than the trigger goes into the output.** Both
-  stepping loops in `sim_run.c` check the events *before* they write
-  anything for the step: a stop-class trigger caps the fixed-grid
-  drain strictly below `t_trigger`, and in step mode replaces the
-  step-end record. The last record of a run that ended on an event is
+- **Nothing later than the trigger goes into the output.** The
+  stepping loop in `sim_run.c`, one for both output modes, checks the
+  events *before* it writes anything for the step: a stop-class
+  trigger caps the fixed-grid drain strictly below `t_trigger`, and
+  in step mode replaces the step-end record; the impact record that
+  closes the file is written in one place for both modes. The two
+  modes differ only in the block that writes after an accepted step:
+  a fix to stepping, stops or events goes in the shared part, once. The last record of a run that ended on an event is
   that event's state at its own time, off the grid, and time is
   strictly increasing in every trajectory and accelerations file. A
   new emit path (another writer, another output mode) has to keep

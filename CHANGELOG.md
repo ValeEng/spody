@@ -27,6 +27,13 @@ match the git tags published on `github.com/ValeEng/spody/releases`.
   change for existing callers). Past `SPODY_FM_MAX_THIRD` third
   bodies, the breakdown total now includes every body, as the RHS
   does (the app allows at most that many, so no app output changes).
+- **One stepping loop for both output modes** (`sim_run.c`). Fixed and
+  step mode repeated the step clipping, discontinuity stops, adaptive
+  degree, event check and the impact close; they now share one loop
+  and differ only in what an accepted step writes (100 lines fewer).
+  Byte-identical outputs on 17 cases: the set above plus impacts in
+  both modes with RK45 and DOP853 (trajectory, accelerations and
+  events files).
 
 - **Trajectory binaries carry their start epoch** (`SPDYOUT_` format
   version 2). Bytes 16&ndash;23 of the header, two zero words until
